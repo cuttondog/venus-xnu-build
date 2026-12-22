@@ -1,57 +1,88 @@
-# Xiaomi Mi 11 (`venus`) iOS 16 / XNU Port — 小米 11 刷机 iOS 16 / XNU 内核与用户态移植
+# iOS 16 research port for Xiaomi Mi 11 (`venus`)
 
-> Native **XNU / iOS 16** kernel, boot shim, Adreno 660 GPU, 120 Hz AMOLED display, and WCN6855 Wi-Fi research port running on real **Xiaomi Mi 11 (`venus`, Qualcomm Snapdragon 888 / SM8350)** hardware.
->
-> **Companion Project (Separate Repo)**: Looking for the **Xiaomi Mi 11 (`venus`) ColorOS 17 (Android 17) Port**? See [`xhf0713/xiaomi-mi11-venus-coloros17`](https://github.com/xhf0713/xiaomi-mi11-venus-coloros17).
+This tree is a working base for adapting the public `ios-sweet`/`ios-apollo`
+XNU bring-up to the standard Xiaomi Mi 11. The Mi 11 is `venus` with a
+Qualcomm SM8350/Snapdragon 888 and Adreno 660. It is a different board from
+the Mi 10T (`apollo`), Mi 11 Lite 5G (`renoir`) and POCO X5 Pro (`redwood`).
 
----
+The current state is **verified XNU execution on real `venus` hardware reaching
+BSD userland**. On 2026-10-30 the Mi 11 booted a public arm64 SWEET XNU payload
+(0136 binary-patched) through the shim, ran kernel initialisation, mounted the
+HFS+ iOS root from `userdata` and executed PID 1; the boot panics in
+`execve("/sbin/launchd")` with errno 45 because the root image's files are
+still decmpfs-compressed (`unregistered type 4`) and the port has no decoder
+for that stream. The panic log is reproduced in `NOTES.md`.
 
-## Latest Real-Hardware Milestone (`W5-v4 / Patch 0224`)
+Getting the payload to the kernel needed the vendor ramdisk: under Boot Header
+v3 ABL only publishes the **vendor_boot** ramdisk as `/chosen` initrd, so
+`tools/mkminimalvendorboot.py` embeds the payload in a minimal stored-DEFLATE
+vendor ramdisk. See `NOTES.md` for the exact artifacts, hashes and the
+`fastboot boot` sequence.
+A real Mi 11 was used to obtain a root DTB readback through the official
+Lineage Recovery. The B-slot recovery-related partitions now contain the
+verified Lineage images; the Android system partition was not written.
 
-Verified on physical **Xiaomi Mi 11 (`venus`, SM8350, Slot B)** with zero kernel panics and zero SMMU faults:
+The port must be built in this order:
 
-| Subsystem | Status | Verified Highlights |
-| --- | --- | --- |
-| **Boot Shim & XNU Kernel** | Working | Boot Header v3 `shim-boot` + `vendor_boot` ramdisk handoff, 224 contiguous XNU patches (`0001`–`0224`), `SweetGPU` / `SweetFramebuffer` / `SweetHID` / UFS rootfs. |
-| **Display (Samsung E4 AMOLED 1440×3200)** | Working (60 ↔ 120 Hz Adaptive) | Peak **`118.7 fps`** live Home swipe fluidity (`pres_avg=15 us`, zero-copy flips), dynamic adaptive `60 ↔ 120 Hz` panel switching (`debug.venus_dvfs_mode=2`). |
-| **Adreno 660 GPU & CoreAnimation** | Working (Hardware Accelerated) | Native Venus GMU + HFI `840 MHz / 12.48 GB/s` boost & `315 MHz / 1.76 GB/s` idle, `-O3` dirty-rect `libsweet-gl.dylib` CA bridge, persistent Mesa `ir3` shader cache. |
-| **CPU / GPU Dynamic DVFS & Thermals** | Working | EPSS LUT governor (`1.08 GHz` idle ↔ `1.80 / 2.42 / 2.84 GHz` boost, `<2 us` touch boost), automatic `bt_tamer` watchdog keeping idle userland CPU around **`~5%`**. |
-| **Touchscreen & Keyboard** | Working | Responsive multi-touch, Dock, Notes, Safari, and fixed `123` software keyboard + CoreImage guard (`libvenus-uifix.dylib`). |
-| **Wi-Fi (Qualcomm WCN6855 / `ath11k`)** | Working | 2.4 GHz & 5 GHz AP scanning, WPA2-CCMP association, auto-join / auto-rejoin, `en0` DHCP, live **Safari** web browsing. |
-| **Wireless Debug & Live Screenshot** | Working | On-device `venus-debugd` over LAN Wi-Fi + host `venus-ctl.py` (`klog`, `sysctls`, `screenshot`, `sample`, `rm`). |
+1. obtain a stock Mi 11 boot image/DTB and read-only device facts;
+2. generate a redacted hardware inventory and fill `devices/venus/profile.json`;
+3. add the `venus` boot shim, memory map, GIC/PSCI topology and UFS root path;
+4. add display/touch/GPU and other drivers one subsystem at a time;
+5. build and run host/QEMU checks;
+6. only then test a diagnostic image on a spare phone. The current phone has
+   already supplied Recovery evidence, but no iOS image has been booted.
 
----
+The iOS root and Apple firmware are not included. Do not download or use an
+image labelled “Mi 11 iOS” until it is tied to this `venus` profile and has a
+reproducible source build.
 
-## Repository Layout
+See [docs/venus-porting-status.md](docs/venus-porting-status.md),
+[docs/venus-gpu-plan.md](docs/venus-gpu-plan.md),
+[devices/venus/profile.json](devices/venus/profile.json),
+[tools/fdt_inventory.py](tools/fdt_inventory.py), and
+[tools/venus_hw_summary.py](tools/venus_hw_summary.py).
 
-All source code, XNU patches, boot shim, userland libraries, Wi-Fi glue, tools, and full engineering logs live inside [`venus-ios-port/`](venus-ios-port/):
+The freestanding diagnostic shim can be checked on macOS with Homebrew LLVM:
 
-```text
-venus-ios-port/
-├── xnu/                # 224 contiguous XNU kernel patches (0001..0224) for SM8350 / Mi 11 venus
-├── shim/               # Freestanding AArch64 Boot Header v3 -> XNU handoff shim
-├── userland/           # CoreAnimation GL bridge (libsweet-gl), venus-uifix, venus-debugd, venus-snap
-├── wifi/               # Qualcomm WCN6855 (ath11k) firmware/station integration
-├── devices/            # Xiaomi Mi 11 (venus) hardware profile & DTB/ADT definitions
-├── tools/              # Payload builders, image verifiers, validate-repo.py, venus-ctl.py
-├── docs/               # Porting status, GPU plan, bootstrap validation, QEMU testing guides
-├── README.md           # Original bring-up & build instructions
-└── NOTES.md            # Complete chronological real-hardware trial & milestone log (through W5-v4 / 0224)
-```
+    ./shim/build-clang.sh
 
----
+This produces `out-clang-venus/shim.elf` and a raw AArch64 `Image`, plus the
+host framebuffer render check. It is not a boot image until a verified `venus`
+DTB and an XNU payload are available.
 
-## Key Documentation
+For the first device milestone, a verified Lineage `boot_b.img` can be used
+as a temporary Boot Header v3 container. Replace only its kernel and start it
+with `fastboot boot`:
 
-- Detailed engineering log & real-hardware test receipts (through W5-v4 / 0224): [`venus-ios-port/NOTES.md`](venus-ios-port/NOTES.md)
-- Bring-up architecture & shim build instructions: [`venus-ios-port/README.md`](venus-ios-port/README.md)
-- Subsystem porting status & GPU plan: [`venus-ios-port/docs/venus-porting-status.md`](venus-ios-port/docs/venus-porting-status.md), [`venus-ios-port/docs/venus-gpu-plan.md`](venus-ios-port/docs/venus-gpu-plan.md)
-- Bootstrap host validation: [`venus-ios-port/docs/venus-bootstrap-host-validation.md`](venus-ios-port/docs/venus-bootstrap-host-validation.md)
+    python3 tools/mkbootv3.py /path/to/boot_b.img out-clang-venus/Image out-clang-venus/shim-boot.img
+    fastboot boot out-clang-venus/shim-boot.img
 
----
+This is a RAM-only diagnostic boot. It does not flash `boot`, `vendor_boot`,
+`dtbo`, `vbmeta` or any data partition.
 
-## Legal & Proprietary Files Notice
+For a plain arm64 SWEET kernel from a verified Venus XNU build, the local
+diagnostic packager requires matching complete boot/vendor_boot v3 templates:
 
-- **No Apple iOS root filesystem, Apple proprietary binaries, or Qualcomm/Xiaomi proprietary firmware blobs** are redistributed in this repository.
-- This repository contains only open-source porting patches, freestanding boot shim code, userland shims/tooling, and documentation for educational and systems-research purposes.
-- Based on the public `ios-sweet` / `ios-apollo` XNU bring-up research work. See [`venus-ios-port/LICENSE`](venus-ios-port/LICENSE) for licensing details.
+    tools/build-venus-payload.sh kernel.development.sweet /path/to/boot.img /path/to/vendor_boot.img out-venus
+
+That command creates a minimal diagnostic Venus ADT, a `SWEETXNU` payload,
+`shim-boot.img` and `payload-vendor-boot.img`. It explicitly builds the shim
+handoff path. Venus ABL takes this payload from the vendor ramdisk; temporary
+boot alone does not install it. Each device partition write requires separate
+authorization. For an existing iOS installation, preserve its verified ADT
+and injected files when preparing a candidate instead of replacing them with
+the minimal diagnostic tree. Current validation and image boundaries are in
+[the bootstrap notes](docs/venus-bootstrap-host-validation.md).
+
+The Venus payload builder adds `venus=1` to the kernel command line. Patch
+0135 uses that gate to keep Apollo-only touch, CPU-frequency, GPU, USB and
+Wi-Fi probes out of the first Venus XNU boot; 0136 also skips the unused
+physical-timer mask that currently panics on the Venus trial. Those drivers
+stay disabled until their register maps come from a Venus live-DT readback.
+
+If a v3 bootloader keeps the generic ramdisk separate from `vendor_boot`,
+`tools/mkbootv2.py` can build a self-contained v2 test image with the kernel,
+ramdisk, and Venus DTB embedded in one file.
+See also [docs/venus-root-plan.md](docs/venus-root-plan.md) for the root-image
+build that the dyld/shared-cache stage needs, and the exact artifacts used for
+the verified XNU run.

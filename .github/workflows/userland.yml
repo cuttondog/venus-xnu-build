@@ -7,7 +7,7 @@ name: userland
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [codex/venus-0224-ci-20261223]
     paths:
       - "userland/**"
       - "!userland/README.md"
@@ -15,7 +15,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +60,17 @@ jobs:
           codesign -s - -f out/lib/libsweet-gl.dylib out/lib/libsweet-ca.dylib
           otool -L out/lib/libsweet-gl.dylib out/lib/libsweet-ca.dylib
           nm -u out/lib/libsweet-gl.dylib | grep -c '_gl' || true
+      - name: Build Venus debugging and UI support
+        run: |
+          set -eux
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          CC=(xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$SDK" -O2)
+          src=userland/venus-debugd
+          "${CC[@]}" "$src/venus-debugd.c" -o out/venus-debugd
+          "${CC[@]}" -dynamiclib -install_name /usr/local/lib/libvenus-boot.dylib "$src/venus-boot.c" -o out/lib/libvenus-boot.dylib
+          "${CC[@]}" -dynamiclib -install_name /usr/local/lib/libvenus-uifix.dylib "$src/venus-uifix.c" -lobjc -o out/lib/libvenus-uifix.dylib
+          "${CC[@]}" "$src/venus-snap.c" -framework CoreFoundation -framework IOSurface -lz -o out/venus-snap
+          codesign -s - -f out/venus-debugd out/venus-snap out/lib/libvenus-boot.dylib out/lib/libvenus-uifix.dylib
       - name: Checksums
         run: |
           cd out && find . -type f ! -name SHA256SUMS | sort | xargs shasum -a 256 > SHA256SUMS && cat SHA256SUMS

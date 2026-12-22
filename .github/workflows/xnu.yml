@@ -19,7 +19,7 @@ on:
         description: make -k (collect all compile errors in one run)
         default: "true"
   push:
-    branches: [main]
+    branches: [codex/venus-0224-ci-20261223]
     paths:
       - "xnu/patches/**"
       - "tools/validate-repo.py"
@@ -34,7 +34,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   DXB_REPO: https://github.com/blacktop/darwin-xnu-build
@@ -229,19 +229,6 @@ jobs:
           done
           ls -la out
           (cd out && shasum -a 256 kernel.* > SHA256SUMS) || true
-
-      - name: Publish linked kernel fallback
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ -f out/kernel.development.sweet ]; then
-            tag="ci-kernel-${GITHUB_RUN_ID}"
-            gh release create "$tag" out/kernel.development.sweet \
-              --repo "$GITHUB_REPOSITORY" --prerelease \
-              --title "CI linked kernel ${GITHUB_RUN_ID}" \
-              --notes "Temporary linked kernel fallback; ctfconvert may remain nonfatal."
-          fi
 
       - uses: actions/upload-artifact@v4
         if: always()
